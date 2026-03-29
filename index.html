@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>전담 마크 Pro V3.0 - 우리 학년 수업 시수 관리</title>
+    
+    <!-- 1. 스타일 및 라이브러리 (최신 안정 버전) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- 2. Firebase SDK 설정 (선생님의 jdmk-v2 프로젝트 전용) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot, deleteDoc, Timestamp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+          apiKey: "AIzaSyBWxSDDYkOtaZI9dByQ85A0izlrCmHEoIQ",
+          authDomain: "jdmk-v2.firebaseapp.com",
+          projectId: "jdmk-v2",
+          storageBucket: "jdmk-v2.firebasestorage.app",
+          messagingSenderId: "279087439497",
+          appId: "1:279087439497:web:e7f19f6a911483248cb058",
+          measurementId: "G-PH80PJW6TC"
+        };
+
+        try {
+            const app = initializeApp(firebaseConfig);
+            const auth = getAuth(app);
+            const db = getFirestore(app);
+            const appId = 'jdmk-v3-github-final';
+
+            window.fb = { auth, db, appId, doc, setDoc, getDoc, collection, onSnapshot, deleteDoc, Timestamp, signInAnonymously, onAuthStateChanged };
+            window.fbReady = true; 
+        } catch (e) {
+            window.fbError = e.message;
+        }
+    </script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;700;900&display=swap');
+        body { font-family: 'Pretendard', sans-serif; background-color: #f8fafc; margin: 0; padding: 0; overflow-x: hidden; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        .spinner { width: 40px; height: 40px; border: 4px solid #f3f4f6; border-top: 4px solid #4f46e5; border-radius: 50%; animation: spin 1s linear infinite; }
+        .animate-in { animation: fadeIn 0.4s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+    <div id="root">
+        <div style="height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: white;">
+            <div class="spinner"></div>
+            <p style="margin-top: 20px; font-weight: 900; color: #4f46e5; font-size: 1.1rem;">전담 마크 V3.0 실행 중...</p>
+        </div>
+    </div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        const SafeIcon = ({ name, size = 20, className = "" }) => {
+            const IconComp = window.lucide?.[name];
+            if (!IconComp) return <span style={{display:'inline-block', width:size, height:size}} />;
+            return <IconComp size={size} className={className} />;
+        };
+
+        function App() {
+            const [user, setUser] = useState(null);
+            const [loading, setLoading] = useState(true);
+            const [error, setError] = useState(window.fbError || null);
+
+            const [activeTab, setActiveTab] = useState('daily');
+            const [baseSchedule, setBaseSchedule] = useState({});
+            const [overrides, setOverrides] = useState({});
+            const [targetHours, setTargetHours] = useState({ english: 30, science: 30, pe: 30, external: 10 });
+            
+            const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
+            const [isModalOpen, setIsModalOpen] = useState(false);
+            const [selectedCell, setSelectedCell] = useState(null);
+            const [selectedSpec, setSelectedSpec] = useState('english');
+
+            const DAYS = ['월', '화', '수', '목', '금'];
+            const PERIODS = [1, 2, 3, 4, 5, 6];
+            const TARGET_CLASSES = ['1반', '2반', '3반', '4반'];
+            const SPECIALISTS = [
+                { id: 'english', name: '영어', color: 'bg-indigo-600', text: 'text-indigo-700', bg: 'bg-indigo-50', border: 'border-indigo-200' },
+                { id: 'science', name: '과학', color: 'bg-emerald-600', text: 'text-emerald-700', bg: 'bg-emerald-50', border: 'border-emerald-200' },
+                { id: 'pe', name: '체육', color: 'bg-rose-600', text: 'text-rose-700', bg: 'bg-rose-50', border: 'border-rose-200' },
+                { id: 'external', name: '외부강사', color: 'bg-purple-600', text: 'text-purple-700', bg: 'bg-purple-50', border: 'border-purple-200' }
+            ];
+
+            useEffect(() => {
+                const interval = setInterval(() => {
+                    if (window.fbReady && window.fb) {
+                        const { auth, signInAnonymously, onAuthStateChanged } = window.fb;
+                        signInAnonymously(auth).catch(e => setError("인증 오류: " + e.message));
+                        onAuthStateChanged(auth, setUser);
+                        clearInterval(interval);
+                    }
+                }, 300);
+                return () => clearInterval(interval);
+            }, []);
+
+            useEffect(() => {
+                if (!user || !window.fb) return;
+                const { db, appId, collection, onSnapshot } = window.fb;
+                const path = (c) => collection(db, 'artifacts', appId, 'public', 'data', c);
+                
+                const unsubs = [
+                    onSnapshot(path('base'), (s) => {
+                        const d = {}; s.docs.forEach(doc => d[doc.id] = doc.data());
+                        setBaseSchedule(d);
+                    }),
+                    onSnapshot(path('overrides'), (s) => {
+                        const d = {}; s.docs.forEach(doc => d[doc.id] = doc.data());
+                        setOverrides(d);
+                        setLoading(false);
+                    }),
+                    onSnapshot(path('academic'), (s) => {
+                        s.docs.forEach(doc => {
+                            if (doc.id === 'targets') setTargetHours(doc.data());
+                        });
+                    })
+                ];
+                return () => unsubs.forEach(u => u());
+            }, [user]);
+
+            const saveData = async (coll, id, data) => {
+                const { db, appId, doc, setDoc, Timestamp } = window.fb;
+                await setDoc(doc(db, 'artifacts', appId, 'public', 'data', coll, id), {
+                    ...data,
+                    updatedAt: Timestamp.now()
+                });
+                setIsModalOpen(false);
+            };
+
+            const getCellData = (dateStr, period, classLabel) => {
+                const date = new Date(dateStr);
+                const dayIdx = (date.getDay() + 6) % 7;
+                const key = `${dateStr}-${period}-${classLabel}`;
+                if (overrides[key]) return overrides[key];
+                const baseKey = `${dayIdx}-${period}`;
+                const baseMatch = Object.entries(baseSchedule).find(([k, v]) => k === baseKey && v.classLabel === classLabel);
+                return baseMatch ? { type: baseMatch[1].type } : null;
+            };
+
+            const stats = useMemo(() => {
+                const results = {};
+                TARGET_CLASSES.forEach(c => results[c] = { english: 0, science: 0, pe: 0, external: 0 });
+                Object.values(overrides).forEach(v => {
+                    if (v.status === 'held' && results[v.classLabel]) results[v.classLabel][v.type]++;
+                });
+                return results;
+            }, [overrides]);
+
+            if (error) return (
+                <div className="h-screen flex items-center justify-center p-6 bg-slate-50">
+                    <div className="bg-white p-8 rounded-3xl shadow-xl border border-rose-100 max-w-sm w-full text-center">
+                        <SafeIcon name="AlertTriangle" size={48} className="text-rose-500 mx-auto mb-4" />
+                        <h2 className="text-xl font-black mb-2 tracking-tight">앱 실행에 문제가 발생했습니다</h2>
+                        <p className="text-slate-500 text-sm mb-6">{error}</p>
+                        <button onClick={() => window.location.reload()} className="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold">다시 시도</button>
+                    </div>
+                </div>
+            );
+
+            if (loading) return (
+                <div className="h-screen flex flex-col items-center justify-center bg-white gap-6">
+                    <div className="spinner"></div>
+                    <p className="font-black text-indigo-600 text-lg tracking-tight">데이터를 동기화 중입니다...</p>
+                </div>
+            );
+
+            return (
+                <div className="min-h-screen bg-slate-50 pb-24 animate-in">
+                    <header className="bg-white border-b sticky top-0 z-40 px-6 py-4 flex flex-col md:flex-row justify-between items-center gap-4 shadow-sm">
+                        <div className="flex items-center gap-3">
+                            <div className="bg-indigo-600 p-2.5 rounded-2xl text-white shadow-xl shadow-indigo-50"><SafeIcon name="ClipboardCheck" /></div>
+                            <div>
+                                <h1 className="text-xl font-black text-slate-800 tracking-tight leading-none">전담 마크 Pro</h1>
+                                <span className="text-[10px] font-black text-indigo-500 uppercase tracking-widest mt-1.5 inline-block">V3.0 Final Deploy</span>
+                            </div>
+                        </div>
+                        <nav className="flex bg-slate-100 p-1.5 rounded-2xl overflow-x-auto no-scrollbar max-w-full">
+                            {[
+                                { id: 'daily', label: '일별 관리', icon: 'Calendar' },
+                                { id: 'config', label: '전담 설정', icon: 'Settings' },
+                                { id: 'stats', label: '시수 통계', icon: 'BarChart3' },
+                            ].map(tab => (
+                                <button key={tab.id} onClick={() => setActiveTab(tab.id)} className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-bold transition-all whitespace-nowrap ${activeTab === tab.id ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-indigo-600'}`}>
+                                    <SafeIcon name={tab.icon} size={16} /> {tab.label}
+                                </button>
+                            ))}
+                        </nav>
+                    </header>
+
+                    <main className="p-4 md:p-8 max-w-[1400px] mx-auto">
+                        {activeTab === 'daily' && (
+                            <div className="space-y-6">
+                                <div className="flex items-center justify-between bg-white p-6 rounded-[2.5rem] border border-slate-200 shadow-sm">
+                                    <button onClick={() => { const d = new Date(selectedDate); d.setDate(d.getDate() - 1); setSelectedDate(d.toISOString().split('T')[0]); }} className="p-3 border rounded-2xl hover:bg-slate-50 transition-all"><SafeIcon name="ChevronLeft" /></button>
+                                    <div className="flex flex-col items-center">
+                                        <input type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)} className="text-2xl font-black border-none text-center bg-transparent focus:ring-0 cursor-pointer" />
+                                        <div className="text-[10px] font-bold text-slate-300 tracking-[0.3em] uppercase mt-1">{selectedDate.replace(/-/g, '.')}</div>
+                                    </div>
+                                    <button onClick={() => { const d = new Date(selectedDate); d.setDate(d.getDate() + 1); setSelectedDate(d.toISOString().split('T')[0]); }} className="p-3 border rounded-2xl hover:bg-slate-50 transition-all"><SafeIcon name="ChevronRight" /></button>
+                                </div>
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                                    {TARGET_CLASSES.map(cls => (
+                                        <div key={cls} className="bg-white rounded-[2.5rem] border border-slate-200 shadow-sm overflow-hidden hover:shadow-lg transition-all">
+                                            <div className="bg-slate-50 p-5 border-b text-center font-black text-slate-700 uppercase italic tracking-tighter opacity-60 italic tracking-tighter">5학년 {cls}</div>
+                                            <div className="p-5 space-y-4">
+                                                {PERIODS.map(p => {
+                                                    const data = getCellData(selectedDate, p, cls);
+                                                    const spec = SPECIALISTS.find(s => s.id === data?.type);
+                                                    return (
+                                                        <div key={p} onClick={() => { setSelectedCell(`${selectedDate}-${p}-${cls}`); setIsModalOpen(true); }} className={`p-4 rounded-3xl border min-h-[105px] cursor-pointer flex flex-col justify-center transition-all ${spec ? `${spec.bg} ${spec.border} shadow-sm` : 'bg-slate-50 border-transparent hover:border-indigo-100 hover:bg-white'}`}>
+                                                            <div className="flex justify-between items-start text-[10px] font-black text-slate-300 uppercase">
+                                                                <span>{p}교시</span>
+                                                                {data?.status === 'held' && <div className="text-indigo-600"><SafeIcon name="CheckCircle2" size={14} /></div>}
+                                                            </div>
+                                                            {spec ? <div className={`text-base font-black mt-1 ${spec.text} truncate`}>{spec.name}</div> : <div className="text-center opacity-10"><SafeIcon name="Plus" size={18} /></div>}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {activeTab === 'config' && (
+                            <div className="space-y-8">
+                                <div className="bg-indigo-600 p-10 rounded-[3rem] text-white flex flex-col lg:flex-row justify-between items-center gap-8 shadow-2xl relative overflow-hidden">
+                                    <div className="relative z-10">
+                                        <h3 className="text-2xl font-black mb-1">기본 전담 시간표 설정</h3>
+                                        <p className="opacity-80 text-sm">과목 선택 후, 담당하는 학급을 칸마다 클릭해 배정하세요.</p>
+                                    </div>
+                                    <div className="flex gap-2 p-2 bg-white/10 rounded-3xl overflow-x-auto no-scrollbar relative z-10">
+                                        {SPECIALISTS.filter(s=>s.id!=='external').map(s => (
+                                            <button key={s.id} onClick={() => setSelectedSpec(s.id)} className={`px-8 py-3.5 rounded-2xl font-bold transition-all whitespace-nowrap ${selectedSpec === s.id ? 'bg-white text-indigo-600 shadow-xl' : 'hover:bg-white/10'}`}>{s.name}</button>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="bg-white rounded-[3rem] border border-slate-200 shadow-sm overflow-hidden overflow-x-auto">
+                                    <table className="w-full border-collapse">
+                                        <thead><tr className="bg-slate-50 border-b"><th className="p-6 border-r w-32 text-xs font-black text-slate-400 uppercase tracking-widest">교시</th>{DAYS.map(d=><th key={d} className="p-6 border-r font-black text-slate-700 text-lg">{d}요일</th>)}</tr></thead>
+                                        <tbody>
+                                            {PERIODS.map(p=>(
+                                                <tr key={p} className="border-b last:border-0"><td className="p-6 bg-slate-50/30 border-r text-center font-black text-slate-200 text-5xl">{p}</td>
+                                                    {DAYS.map((_, dIdx)=>{
+                                                        const key = `${dIdx}-${p}`;
+                                                        const item = baseSchedule[key];
+                                                        const isMine = item?.type === selectedSpec;
+                                                        return (
+                                                            <td key={dIdx} className="p-4 border-r last:border-0 min-w-[160px]">
+                                                                <button onClick={() => {
+                                                                    const cls = prompt("담당 반 이름 입력 (예: 5-1, 1반 등)");
+                                                                    if(cls) saveData('base', key, { type: selectedSpec, classLabel: cls });
+                                                                    else if(cls === "") window.fb.deleteDoc(window.fb.doc(window.fb.db, 'artifacts', window.fb.appId, 'public', 'data', 'base', key));
+                                                                }} className={`w-full p-6 border-2 border-dashed rounded-[2rem] transition-all flex flex-col items-center justify-center min-h-[105px] ${isMine ? 'bg-indigo-50 border-indigo-200 text-indigo-700 font-black shadow-inner shadow-indigo-100' : 'border-slate-100 text-slate-200 hover:border-slate-200 hover:bg-slate-50 hover:border-solid'}`}>
+                                                                    {isMine ? <span className="text-base">{item.classLabel}</span> : <div className="opacity-30"><SafeIcon name="Plus" /></div>}
+                                                                </button>
+                                                            </td>
+                                                        );
+                                                    })}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="bg-white p-12 rounded-[3.5rem] border border-slate-200 shadow-sm space-y-10">
+                                    <h4 className="text-2xl font-black text-slate-800 flex items-center gap-3"><SafeIcon name="Target" className="text-indigo-600" size={28}/> 과목별 목표 시수 설정</h4>
+                                    <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
+                                        {SPECIALISTS.map(s => (
+                                            <div key={s.id} className="space-y-3">
+                                                <label className="text-[10px] font-black text-slate-400 ml-2 uppercase tracking-tighter">{s.name} 목표 (차시)</label>
+                                                <input type="number" value={targetHours[s.id]} onChange={e => setTargetHours({...targetHours, [s.id]: parseInt(e.target.value)})} className="w-full p-5 rounded-3xl bg-slate-50 border-none font-black text-indigo-600 focus:ring-2 focus:ring-indigo-100 text-xl transition-all" />
+                                            </div>
+                                        ))}
+                                    </div>
+                                    <button onClick={() => { saveData('academic', 'targets', targetHours); alert("목표 시수가 서버에 업데이트되었습니다."); }} className="w-full py-6 bg-slate-900 text-white rounded-[2rem] font-extrabold text-lg shadow-2xl hover:bg-slate-800 transition-all active:scale-[0.98]">설정값 동기화</button>
+                                </div>
+                            </div>
+                        )}
+
+                        {activeTab === 'stats' && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
+                                {TARGET_CLASSES.map(cls => (
+                                    <div key={cls} className="bg-white p-12 rounded-[4rem] border border-slate-200 shadow-sm hover:shadow-2xl transition-all group">
+                                        <h3 className="text-3xl font-black mb-14 flex justify-between items-center text-slate-800 tracking-tight">5학년 {cls} 시수 통계 <div className="opacity-10 group-hover:opacity-20 transition-opacity"><SafeIcon name="BarChart3" size={40} /></div></h3>
+                                        <div className="space-y-14">
+                                            {SPECIALISTS.map(spec => {
+                                                const count = stats[cls]?.[spec.id] || 0;
+                                                const target = targetHours[spec.id] || 34;
+                                                const percent = Math.min((count / target) * 100, 100).toFixed(0);
+                                                return (
+                                                    <div key={spec.id} className="space-y-5">
+                                                        <div className="flex justify-between items-end px-1">
+                                                            <div className="flex items-center gap-3">
+                                                                <div className={`w-4 h-4 rounded-full ${spec.color} shadow-sm`}></div>
+                                                                <span className="font-bold text-slate-600 text-xl">{spec.name}</span>
+                                                            </div>
+                                                            <span className="font-black text-slate-900 text-3xl">{count} <span className="text-slate-300 font-bold text-base">/ {target}</span></span>
+                                                        </div>
+                                                        <div className="h-6 bg-slate-100 rounded-full overflow-hidden border-4 border-white shadow-inner">
+                                                            <div className={`h-full ${spec.color} transition-all duration-1000 shadow-lg`} style={{ width: `${percent}%` }}></div>
+                                                        </div>
+                                                        <div className="flex justify-end pr-1"><span className={`text-xs font-black px-3 py-1 rounded-full ${percent >= 100 ? 'bg-emerald-100 text-emerald-600' : 'bg-indigo-50 text-indigo-500'}`}>{percent}% 달성</span></div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </main>
+
+                    {isModalOpen && (
+                        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-slate-900/60 backdrop-blur-md">
+                            <div className="bg-white w-full max-w-sm rounded-[3.5rem] p-12 shadow-2xl space-y-12 animate-in">
+                                <div className="text-center space-y-3">
+                                    <h2 className="text-2xl font-black text-slate-800 tracking-tight">수업 완료 확인</h2>
+                                    <p className="text-xs text-slate-400 font-bold uppercase tracking-[0.3em]">{selectedCell?.replace(/-/g, '.')}</p>
+                                </div>
+                                <div className="grid grid-cols-2 gap-6">
+                                    <button onClick={() => {
+                                        const p = selectedCell.split('-');
+                                        const [d, pr, c] = [`${p[0]}-${p[1]}-${p[2]}`, parseInt(p[3]), p[4]];
+                                        const data = getCellData(d, pr, c);
+                                        if(data) saveData('overrides', selectedCell, { ...data, status: 'held', classLabel: c });
+                                        else alert("배정된 수업이 없습니다.");
+                                    }} className="p-10 bg-indigo-50 text-indigo-600 rounded-[2.5rem] border-2 border-indigo-100 font-black flex flex-col items-center gap-4 transition-all hover:bg-indigo-100 active:scale-95 shadow-sm shadow-indigo-50"><SafeIcon name="CheckCircle2" size={48} />완료</button>
+                                    <button onClick={() => {
+                                        const p = selectedCell.split('-');
+                                        const [d, pr, c] = [`${p[0]}-${p[1]}-${p[2]}`, parseInt(p[3]), p[4]];
+                                        const data = getCellData(d, pr, c);
+                                        if(data) saveData('overrides', selectedCell, { ...data, status: 'cancelled', classLabel: c });
+                                        setIsModalOpen(false);
+                                    }} className="p-10 bg-rose-50 text-rose-600 rounded-[3rem] border-2 border-rose-100 font-black flex flex-col items-center gap-4 transition-all hover:bg-rose-100 active:scale-95 shadow-sm shadow-rose-50"><SafeIcon name="X" size={48} />결손</button>
+                                </div>
+                                <div className="flex gap-4">
+                                    <button onClick={() => { window.fb.deleteDoc(window.fb.doc(window.fb.db, 'artifacts', window.fb.appId, 'public', 'data', 'overrides', selectedCell)); setIsModalOpen(false); }} className="flex-1 py-5 bg-slate-100 text-slate-400 rounded-3xl font-extrabold hover:bg-slate-200 transition-all">초기화</button>
+                                    <button onClick={() => setIsModalOpen(false)} className="flex-1 py-5 bg-slate-900 text-white rounded-3xl font-extrabold shadow-2xl active:scale-95 transition-all">닫기</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                    
+                    <div className="fixed bottom-10 right-10 flex items-center gap-4 bg-slate-900/95 text-white px-8 py-4 rounded-full shadow-2xl border border-white/10 backdrop-blur-md z-50">
+                        <div className="w-3 h-3 bg-emerald-400 rounded-full animate-pulse shadow-[0_0_15px_rgba(52,211,153,0.8)]"></div>
+                        <span className="text-[12px] font-black tracking-widest uppercase tracking-widest">Live Sync Active</span>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
